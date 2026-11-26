@@ -13,9 +13,8 @@ export function getTextureData(
 ): RenderingTextureDataState {
   const devtool = PixiDevtools;
   if (!textureCache.has(texture)) {
-    const tex = devtool.textures.getTextureSource(texture);
-    const glTextures = devtool.textures.getWebTextures();
-    const size = devtool.textures.getMemorySize(texture, glTextures[texture.uid]);
+    const tex = devtool.textures.getTextureSource(texture, 256);
+    const size = devtool.textures.getMemorySize(texture);
     if (tex) {
       textureCache.set(texture, {
         blob: tex,

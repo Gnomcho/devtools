@@ -33,8 +33,21 @@ export function readGlPixels(
   canvas2d.height = height;
   const ctx = canvas2d.getContext('2d')!;
 
+  // The screen's rows come back bottom-up; Pixi's render textures are already stored top-down.
+  if (renterTarget.isRoot) {
+    const rowBytes = width * 4;
+    const row = new Uint8Array(rowBytes);
+    for (let top = 0, bottom = height - 1; top < bottom; top++, bottom--) {
+      const a = top * rowBytes;
+      const b = bottom * rowBytes;
+      row.set(pixels.subarray(a, a + rowBytes));
+      pixels.copyWithin(a, b, b + rowBytes);
+      pixels.set(row, b);
+    }
+  }
+
   // Create an ImageData object
-  const imageData = new ImageData(new Uint8ClampedArray(pixels), width, height);
+  const imageData = new ImageData(new Uint8ClampedArray(pixels.buffer), width, height);
 
   // Draw the ImageData object to the canvas
   ctx.putImageData(imageData, 0, 0);
