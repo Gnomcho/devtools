@@ -42,6 +42,8 @@ const inject = () => {
   injectIFrames();
   requestAnimationFrame(inject);
 };
+// the devtools' frame timing leaves its own loops out of the page's frame time
+(inject as typeof inject & { __devtoolIgnore?: boolean }).__devtoolIgnore = true;
 
 inject();
 

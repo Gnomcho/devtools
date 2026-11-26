@@ -3,6 +3,7 @@ import { useDevtoolStore } from '../../App';
 import { InstructionsPanel } from './InstructionsPanel';
 import { RenderingStats } from './RenderingStats';
 import { CanvasPanel } from './CanvasPanel';
+import { FrameTimingSection } from './FrameTiming';
 
 export const RenderingPanel = () => {
   const [version, setVersion] = useState<string | null>(null);
@@ -28,6 +29,7 @@ export const RenderingPanel = () => {
 
   return (
     <div className="flex flex-grow flex-col overflow-hidden">
+      <FrameTimingSection />
       <RenderingStats />
       <CanvasPanel />
       <InstructionsPanel />

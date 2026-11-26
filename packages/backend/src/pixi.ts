@@ -4,6 +4,7 @@ import type { Devtools } from '@pixi/devtools';
 import type { Application, Container, Renderer, WebGLRenderer } from 'pixi.js';
 import { Textures } from './assets/gpuTextures/textures';
 import { extensions } from './extensions/Extensions';
+import { FrameTiming } from './perf/frameTiming';
 import { Rendering } from './rendering/rendering';
 import { overlayExtension } from './scene/overlay/overlayExtension';
 import { Scene } from './scene/scene';
@@ -37,6 +38,7 @@ class PixiWrapper {
   public textures = new Textures(this);
   public rendering = new Rendering(this);
   public scene = new Scene(this);
+  public perf = new FrameTiming(this);
   // Private properties
   private _devtools: Devtools | undefined;
   private _app: Application | undefined;
@@ -239,9 +241,22 @@ class PixiWrapper {
       this._originalRenderFn = this.renderer.render;
       this.renderer.render = new Proxy(this.renderer.render, {
         apply(target, thisArg, ...args) {
+          const perf = that.perf;
+          if (!perf.wanted) {
+            that.update();
+            // @ts-expect-error - TODO: fix this type
+            return target.apply(thisArg, ...args);
+          }
+          // time the render, and keep the devtools' own update out of the page's numbers
+          const start = performance.now();
           that.update();
-          // @ts-expect-error - TODO: fix this type
-          return target.apply(thisArg, ...args);
+          perf.beginRender(performance.now() - start);
+          try {
+            // @ts-expect-error - TODO: fix this type
+            return target.apply(thisArg, ...args);
+          } finally {
+            perf.endRender();
+          }
         },
       });
       window.postMessage({ method: DevtoolMessage.active, data: {} }, '*');
@@ -254,6 +269,7 @@ class PixiWrapper {
     this.rendering.reset();
     this.scene.reset();
     this.textures.reset();
+    this.perf.reset();
     this._resetState();
     this._devtools = undefined;
     this._app = undefined;
