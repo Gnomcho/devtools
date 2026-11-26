@@ -13,15 +13,19 @@ function removeEmptyChildren(node: Partial<SceneGraphEntry>) {
 }
 
 export function useSimpleTree<T extends SceneGraphEntry>(bridge: BridgeFn, initialData: T) {
-  removeEmptyChildren(initialData);
-  const [data, setData] = useState([initialData]);
+  const [data, setData] = useState(() => {
+    removeEmptyChildren(initialData);
+    return [initialData];
+  });
   const tree = useMemo(() => new SimpleTree<T>(data as T[]), [data]);
 
+  // initialData is a fresh object only when the scene graph changed, so no deep compare is needed
   useEffect(() => {
-    if (JSON.stringify(data[0]) !== JSON.stringify(initialData)) {
-      setData([initialData]);
-    }
-  }, [initialData, data]);
+    if (data[0] === initialData) return;
+    removeEmptyChildren(initialData);
+    setData([initialData]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialData]);
 
   const onMove: MoveHandler<T> = (args: { dragIds: string[]; parentId: null | string; index: number }) => {
     if (!args.parentId) return;

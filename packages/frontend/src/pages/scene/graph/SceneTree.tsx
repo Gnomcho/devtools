@@ -1,5 +1,5 @@
 import type { ButtonMetadata } from '@pixi/devtools';
-import { useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Tree } from 'react-arborist';
 import { FaWandMagicSparkles as PickIcon } from 'react-icons/fa6';
 import { LuBoxSelect as OutlineToggleIcon } from 'react-icons/lu';
@@ -115,12 +115,13 @@ const Panel: React.FC<PanelProps> = ({ children, onSearch, panelButtons }) => {
   );
 };
 
-export const SceneTree: React.FC = () => {
+export const SceneTree: React.FC = memo(() => {
   const bridge = useDevtoolStore.use.bridge()!;
   const panelButtons = useDevtoolStore.use.sceneTreeData()?.buttons || [];
   const sceneGraph = useDevtoolStore.use.sceneGraph();
   const selectedNode = useDevtoolStore.use.selectedNode();
-  const sceneGraphClone = JSON.parse(JSON.stringify(sceneGraph || {}));
+  // the tree mutates its data, so it gets its own copy, made only when the graph actually changed
+  const sceneGraphClone = useMemo(() => JSON.parse(JSON.stringify(sceneGraph || {})), [sceneGraph]);
   const [data, controller] = useSimpleTree(bridge, sceneGraphClone);
   const [currentSearch, setCurrentSearch] = useState('');
 
@@ -148,4 +149,4 @@ export const SceneTree: React.FC = () => {
       </AutoSizer>
     </Panel>
   );
-};
+});

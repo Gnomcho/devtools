@@ -68,6 +68,18 @@ export class Scene extends PixiHandler {
   }
 
   public getStats() {
+    this.stats.requestedAt = Date.now();
     return this.stats.stats;
+  }
+
+  /** Everything the scene panel polls ten times a second, in one round trip. */
+  public poll(highlight: boolean, picker: boolean) {
+    this.overlay.enableHighlight(highlight);
+    this.overlay.enablePicker(picker);
+
+    return {
+      selectedNode: this.tree.getSelectedNode(),
+      activeProps: this.properties.getActiveProps() ?? null,
+    };
   }
 }

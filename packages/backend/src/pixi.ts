@@ -25,7 +25,7 @@ import { Throttle } from './utils/throttle';
  */
 class PixiWrapper {
   public settings = {
-    throttle: 100,
+    throttle: 250,
   };
   public state: Omit<GlobalDevtoolState, 'active' | 'setActive'> = {
     version: null,
@@ -45,6 +45,8 @@ class PixiWrapper {
   private _canvas: HTMLCanvasElement | undefined;
   private _pixi: typeof import('pixi.js') | undefined;
   private _version: string | undefined;
+  private _pixiSearchedAt = 0;
+  private _majorVersion: string | null = null;
 
   private _updateThrottle = new Throttle();
 
@@ -165,6 +167,12 @@ class PixiWrapper {
     this._pixi = this.devtools?.pixi;
     if (this._pixi) return this._pixi;
 
+    // Most apps never expose PIXI globally, and this getter is hit for every node of every scene
+    // walk, so don't scan the window and its frames more than once in a while.
+    const now = Date.now();
+    if (now - this._pixiSearchedAt < 2000) return undefined;
+    this._pixiSearchedAt = now;
+
     this._pixi = this.searchIFrames(['PIXI', '__PIXI__']) as typeof import('pixi.js');
     return this._pixi;
   }
@@ -194,7 +202,9 @@ class PixiWrapper {
       }
       return '7';
     }
-    return this.version.split('.')[0];
+    // read for every node of a scene walk, so don't split the string each time
+    if (this._majorVersion === null) this._majorVersion = this.version.split('.')[0];
+    return this._majorVersion;
   }
 
   /**
@@ -251,6 +261,8 @@ class PixiWrapper {
     this._renderer = undefined;
     this._canvas = undefined;
     this._pixi = undefined;
+    this._pixiSearchedAt = 0;
+    this._majorVersion = null;
     this._version = undefined;
     this._initialized = false;
     window.postMessage({ method: DevtoolMessage.pulse, data: {} }, '*');
@@ -265,8 +277,9 @@ class PixiWrapper {
     this._update();
     if (this._updateThrottle.shouldExecute(this.settings.throttle)) {
       this.updatedThrottled();
-      // check if we are accessing the correct stage
-      if (this.renderer!.lastObjectRendered === this.stage) {
+      // The walk visits every node during a render, and only feeds the scene stats, so skip it
+      // unless the scene panel is reading them. Also check we are accessing the correct stage.
+      if (this.scene.stats.wanted && this.renderer!.lastObjectRendered === this.stage) {
         // loop the scene graph
         loop({
           container: this.stage!,

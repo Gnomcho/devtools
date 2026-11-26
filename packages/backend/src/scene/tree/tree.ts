@@ -15,6 +15,9 @@ export class Tree extends PixiHandler {
   private _stageNode: SceneGraphEntry | null = null;
   private _idMap: Map<string, Container> = new Map();
   public selectedNode: Container | null = null;
+  private _graphJson = '';
+  // random start, so a reloaded page never repeats a revision an open panel already holds
+  private _graphRevision = Math.floor(Math.random() * 1e9);
 
   private _metadataExtensions: Required<TreeExtension>[] = [];
   private _onButtonPressExtensions: Required<TreeExtension>[] = [];
@@ -41,6 +44,7 @@ export class Tree extends PixiHandler {
     this._idMap.clear();
     this._sceneGraph.clear();
     this._stageNode = null;
+    this._graphJson = '';
   }
 
   public getSceneGraph() {
@@ -73,8 +77,29 @@ export class Tree extends PixiHandler {
     };
   }
 
+  /**
+   * The scene graph as JSON, or just the revision when it matches what the panel already has.
+   * Shipping a string and skipping unchanged graphs keeps big scenes cheap on both ends.
+   */
+  public getSceneGraphJson(knownRevision?: number) {
+    const graph = this.getSceneGraph();
+    if (!graph) return null;
+
+    const json = JSON.stringify(graph);
+    if (json !== this._graphJson) {
+      this._graphJson = json;
+      this._graphRevision++;
+    }
+
+    if (knownRevision === this._graphRevision) return { revision: this._graphRevision, json: null };
+
+    return { revision: this._graphRevision, json };
+  }
+
   public getSelectedNode() {
-    return this.selectedNode ? (this._sceneGraph.get(this.selectedNode)!.id as string) : null;
+    if (!this.selectedNode) return null;
+
+    return (this._sceneGraph.get(this.selectedNode)?.id as string | undefined) ?? uidMap.get(this.selectedNode) ?? null;
   }
 
   private clear() {

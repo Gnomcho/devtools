@@ -111,7 +111,21 @@ export function isParticleContainer(container: Container, pixi?: (typeof PixiDev
   return ('renderPipeId' in container && container['renderPipeId'] === 'particle') || 'particleChildren' in container;
 }
 
+/** Node types by constructor: the checks below are a dozen property probes, and scene walks run them on every node. */
+const typeCache = new WeakMap<object, PixiNodeType>();
+
 export function getPixiType(container: Container): PixiNodeType {
+  const ctor = container.constructor;
+  const cached = ctor && typeCache.get(ctor);
+  if (cached) return cached;
+
+  const type = detectPixiType(container);
+  if (ctor && ctor !== Object) typeCache.set(ctor, type);
+
+  return type;
+}
+
+function detectPixiType(container: Container): PixiNodeType {
   const pixi = PixiDevtools.pixi;
 
   if (isBitmapText(container, pixi)) {

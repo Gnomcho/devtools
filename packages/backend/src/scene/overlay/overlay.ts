@@ -25,6 +25,14 @@ export class Overlay extends PixiHandler {
 
   private _keydown = false;
 
+  // last values written to the DOM, so a frame that changes nothing writes nothing
+  private _overlayKey = '';
+  private _overlayShown = true;
+  private _highlightKeys: Record<'_selectedHighlight' | '_hoverHighlight', string> = {
+    _selectedHighlight: '',
+    _hoverHighlight: '',
+  };
+
   constructor(devtool: typeof PixiDevtools) {
     super(devtool);
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -64,8 +72,31 @@ export class Overlay extends PixiHandler {
   }
 
   public override update() {
+    if (!this._overlay) return;
+
+    // This runs every frame, so do nothing at all unless there is a box to draw or a pick to catch.
+    const selectedNode = this._devtool.scene.tree.selectedNode;
+    const needed = this._pickerEnabled || (this._highlightEnabled && !!(selectedNode || this._hoveredNode));
+
+    if (!needed) {
+      this._showOverlay(false);
+      return;
+    }
+
+    this._showOverlay(true);
     this._updateOverlay();
     this.enableHighlight(this._highlightEnabled);
+  }
+
+  private _showOverlay(show: boolean) {
+    if (this._overlayShown === show) return;
+    this._overlayShown = show;
+    this._overlay.style.display = show ? '' : 'none';
+    if (!show) {
+      this._overlayKey = '';
+      this._highlightKeys._selectedHighlight = '';
+      this._highlightKeys._hoverHighlight = '';
+    }
   }
 
   public enablePicker(value: boolean) {
@@ -113,6 +144,9 @@ export class Overlay extends PixiHandler {
 
   private activateHighlight(type: '_selectedHighlight' | '_hoverHighlight', node: Container) {
     const bounds = this._boundsExt.getGlobalBounds(node);
+    const key = `${bounds.x},${bounds.y},${bounds.width},${bounds.height}`;
+    if (this._highlightKeys[type] === key) return;
+    this._highlightKeys[type] = key;
     Object.assign(this[type].style, {
       transform: `translate(${bounds.x}px, ${bounds.y}px)`,
       width: `${bounds.width}px`,
@@ -121,9 +155,10 @@ export class Overlay extends PixiHandler {
   }
 
   private disableHighlight(type: '_selectedHighlight' | '_hoverHighlight') {
-    if (!this[type]) {
+    if (!this[type] || this._highlightKeys[type] === 'off') {
       return;
     }
+    this._highlightKeys[type] = 'off';
     this[type].style.transform = 'scale(0)';
   }
 
@@ -147,8 +182,11 @@ export class Overlay extends PixiHandler {
 
   private _buildOverlay() {
     this._overlay = document.createElement('div');
+    this._overlayShown = true;
+    this._overlayKey = '';
     Object.assign(this._overlay.style, {
-      position: 'absolute',
+      // fixed, so the canvas's client rect can be used as is without measuring the overlay too
+      position: 'fixed',
       top: '0',
       left: '0',
       width: '0',
@@ -189,7 +227,11 @@ export class Overlay extends PixiHandler {
   }
 
   private _updateHighlight(type: '_selectedHighlight' | '_hoverHighlight', styles: Partial<CSSStyleDeclaration>) {
-    Object.assign(this[type].style, styles);
+    const style = this[type].style as unknown as Record<string, string>;
+    for (const name in styles) {
+      const value = (styles as Record<string, string>)[name];
+      if (style[name] !== value) style[name] = value;
+    }
   }
 
   private _updateOverlay() {
@@ -198,17 +240,20 @@ export class Overlay extends PixiHandler {
     const version = this._devtool.majorVersion;
 
     const res = version === '8' ? 1 : renderer.resolution;
+    const width = renderer.width / res;
+    const height = renderer.height / res;
 
-    Object.assign(this._overlay!.style, {
-      width: `${renderer.width / res}px`,
-      height: `${renderer.height / res}px`,
-    });
+    // One layout read and no writes in between: the old reset-transform-then-measure forced two
+    // synchronous layouts on the inspected page every single frame.
     const cBounds = canvas.getBoundingClientRect();
-    this._overlay!.style.transform = '';
-    const oBounds = this._overlay!.getBoundingClientRect();
+    const key = `${cBounds.x},${cBounds.y},${cBounds.width},${cBounds.height},${width},${height}`;
+    if (key === this._overlayKey) return;
+    this._overlayKey = key;
 
     Object.assign(this._overlay!.style, {
-      transform: `translate(${cBounds.x - oBounds.x}px, ${cBounds.y - oBounds.y}px) scale(${cBounds.width / oBounds.width}, ${cBounds.height / oBounds.height})`,
+      width: `${width}px`,
+      height: `${height}px`,
+      transform: `translate(${cBounds.x}px, ${cBounds.y}px) scale(${cBounds.width / width}, ${cBounds.height / height})`,
     });
   }
 

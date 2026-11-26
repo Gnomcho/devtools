@@ -138,7 +138,9 @@ const App: React.FC<AppProps> = ({ bridge, chromeProxy }) => {
             const currentState = useDevtoolStore.getState();
 
             isDifferent(currentState.version, data.version) && setVersion(data.version);
-            isDifferent(currentState.stats, data.stats) && setStats(data.stats);
+            // the page's state message carries no stats; treating that as "no stats" made the store
+            // flip between undefined and the polled stats ten times a second
+            data.stats !== undefined && isDifferent(currentState.stats, data.stats) && setStats(data.stats);
           }
           break;
         case 'pixi-overlay-state-update': {

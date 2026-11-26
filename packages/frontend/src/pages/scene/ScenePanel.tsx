@@ -1,93 +1,90 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useDevtoolStore } from '../../App';
 import { CollapsibleSplit } from '../../components/collapsible/collapsible-split';
 import { useInterval } from '../../lib/interval';
 import { isDifferent } from '../../lib/utils';
+import type { DevtoolState } from '../../types';
 import { SceneTree } from './graph/SceneTree';
 import { SceneStats } from './SceneStats';
 import { SceneProperties } from './graph/SceneProperties';
 
+type SceneGraphResponse = { revision: number; json: string | null } | null;
+type ScenePollResponse = { selectedNode: string | null; activeProps: DevtoolState['activeProps'] | null } | null;
+
+// The polls read the store with getState() instead of subscribing, so a new value from one poll
+// doesn't re-render the whole panel (and the tree under it).
 export const ScenePanel = () => {
   const bridge = useDevtoolStore.use.bridge()!;
-  const savedStats = useDevtoolStore.use.stats();
-  const setStats = useDevtoolStore.use.setStats();
+  const overlayHighlightEnabled = useDevtoolStore.use.overlayHighlightEnabled();
+  const overlayPickerEnabled = useDevtoolStore.use.overlayPickerEnabled();
+  const graphRevision = useRef<number | null>(null);
+
   useInterval(async () => {
     const res = await bridge<Record<string, number>>(`window.__PIXI_DEVTOOLS_WRAPPER__?.scene.getStats()`);
+    const { stats, setStats } = useDevtoolStore.getState();
 
-    if (isDifferent(res, savedStats)) {
+    if (isDifferent(res, stats)) {
       setStats(res);
     }
   }, 1000);
 
-  const savedSceneGraph = useDevtoolStore.use.sceneGraph();
-  const setSceneGraph = useDevtoolStore.use.setSceneGraph();
-  const savedSelectedNode = useDevtoolStore.use.selectedNode();
-  const setSelectedNode = useDevtoolStore.use.setSelectedNode();
-  const savedSceneTreeData = useDevtoolStore.use.sceneTreeData();
-  const setSceneTreeData = useDevtoolStore.use.setSceneTreeData();
   useInterval(async () => {
-    const res = await bridge(`window.__PIXI_DEVTOOLS_WRAPPER__?.scene.tree.getSceneGraph()`);
+    const res = await bridge<SceneGraphResponse>(
+      `window.__PIXI_DEVTOOLS_WRAPPER__?.scene.tree.getSceneGraphJson(${JSON.stringify(graphRevision.current)})`,
+    );
 
-    if (!res) return;
+    if (!res || res.json === null) return;
+    graphRevision.current = res.revision;
 
-    const { sceneGraph, selectedNode, sceneTreeData } = res as {
-      sceneGraph: typeof savedSceneGraph;
-      selectedNode: typeof savedSelectedNode;
-      sceneTreeData: typeof savedSceneTreeData;
+    const { sceneGraph, selectedNode, sceneTreeData } = JSON.parse(res.json) as {
+      sceneGraph: DevtoolState['sceneGraph'];
+      selectedNode: DevtoolState['selectedNode'];
+      sceneTreeData: DevtoolState['sceneTreeData'];
     };
+    const state = useDevtoolStore.getState();
 
-    if (sceneGraph !== null && isDifferent(sceneGraph, savedSceneGraph)) {
-      setSceneGraph(sceneGraph);
+    if (sceneGraph !== null) {
+      state.setSceneGraph(sceneGraph);
     }
 
-    if (isDifferent(selectedNode, savedSelectedNode)) {
-      setSelectedNode(selectedNode);
+    if (selectedNode !== state.selectedNode) {
+      state.setSelectedNode(selectedNode);
     }
 
-    if (isDifferent(sceneTreeData, savedSceneTreeData)) {
-      setSceneTreeData(sceneTreeData);
+    if (isDifferent(sceneTreeData, state.sceneTreeData)) {
+      state.setSceneTreeData(sceneTreeData);
     }
   }, 1000);
 
-  const overlayHighlightEnabled = useDevtoolStore.use.overlayHighlightEnabled();
-  const overlayPickerEnabled = useDevtoolStore.use.overlayPickerEnabled();
+  // One round trip for the selection, the overlay switches and the selected node's properties.
   useInterval(async () => {
-    const res = await bridge<string>(`window.__PIXI_DEVTOOLS_WRAPPER__?.scene.tree.getSelectedNode()`);
+    const { overlayHighlightEnabled: highlight, overlayPickerEnabled: picker } = useDevtoolStore.getState();
+    const res = await bridge<ScenePollResponse>(
+      `window.__PIXI_DEVTOOLS_WRAPPER__?.scene.poll(${highlight}, ${picker})`,
+    );
+    if (!res) return;
 
-    if (isDifferent(res, savedSelectedNode)) {
-      setSelectedNode(res);
+    const state = useDevtoolStore.getState();
+    if (res.selectedNode !== state.selectedNode) {
+      state.setSelectedNode(res.selectedNode);
     }
-
-    bridge(`window.__PIXI_DEVTOOLS_WRAPPER__?.scene.overlay.enableHighlight(${overlayHighlightEnabled})`);
-    bridge(`window.__PIXI_DEVTOOLS_WRAPPER__?.scene.overlay.enablePicker(${overlayPickerEnabled})`);
+    if (res.activeProps && isDifferent(res.activeProps, state.activeProps)) {
+      state.setActiveProps(res.activeProps);
+    }
   }, 100);
 
-  // send heartbeat to the backend
+  // apply the overlay switches right away rather than on the next poll
   useEffect(() => {
     bridge(`window.__PIXI_DEVTOOLS_WRAPPER__?.scene.overlay.enableHighlight(${overlayHighlightEnabled})`);
     bridge(`window.__PIXI_DEVTOOLS_WRAPPER__?.scene.overlay.enablePicker(${overlayPickerEnabled})`);
+  }, [bridge, overlayHighlightEnabled, overlayPickerEnabled]);
 
+  useEffect(() => {
     return () => {
       bridge(`window.__PIXI_DEVTOOLS_WRAPPER__?.scene.overlay.enableHighlight(false)`);
       bridge(`window.__PIXI_DEVTOOLS_WRAPPER__?.scene.overlay.enablePicker(false)`);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const savedActiveProps = useDevtoolStore.use.activeProps();
-  const setActiveProps = useDevtoolStore.use.setActiveProps();
-
-  useInterval(async () => {
-    const res = await bridge<typeof savedActiveProps>(
-      `window.__PIXI_DEVTOOLS_WRAPPER__?.scene.properties.getActiveProps()`,
-    );
-
-    if (!res) return;
-
-    if (isDifferent(res, savedActiveProps)) {
-      setActiveProps(res);
-    }
-  }, 100);
+  }, [bridge]);
 
   return (
     <div className="flex flex-grow flex-col overflow-hidden">

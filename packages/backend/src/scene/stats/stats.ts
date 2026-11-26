@@ -9,6 +9,12 @@ export class Stats extends PixiHandler {
   private _extensions: Required<StatsExtension>[] = [];
 
   public stats: Record<string, number> = {};
+  /** When the panel last asked for stats; the per-node walk only runs while someone is reading them. */
+  public requestedAt = 0;
+
+  public get wanted() {
+    return Date.now() - this.requestedAt < 3000;
+  }
 
   public override init() {
     this._extensions = getExtensionsProp(Stats.extensions, 'track');
