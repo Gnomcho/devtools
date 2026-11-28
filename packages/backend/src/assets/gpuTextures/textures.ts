@@ -86,12 +86,15 @@ export class Textures extends PixiHandler {
   private _unloaded: Map<number, TextureDataState> = new Map();
   private _previousLoaded: Map<number, TextureDataState> = new Map();
   private _encoder = new PreviewEncoder();
+  /** What each scratch texture was last borrowed for by a filter or mask, by source uid. */
+  private readonly _scratchUsers: Map<number, string> = new Map();
   private _lastJson = '';
   // random start, so a reloaded page never repeats a revision an open panel already holds
   private _revision = Math.floor(Math.random() * 1e9);
 
   public override init() {
     this.reset();
+    this._watchScratchTextures();
   }
 
   public override reset() {
@@ -102,6 +105,7 @@ export class Textures extends PixiHandler {
     this._pending.clear();
     this._unloaded.clear();
     this._previousLoaded.clear();
+    this._scratchUsers.clear();
     this._lastJson = '';
     this._revision++;
   }
@@ -240,6 +244,7 @@ export class Textures extends PixiHandler {
     const sources = this._managedSources();
     const users = this._findUsers();
     const data: TextureDataState[] = [];
+    this._watchScratchTextures();
 
     this._sources.clear();
 
@@ -250,7 +255,7 @@ export class Textures extends PixiHandler {
 
       const gpuData = getGpuData(renderer, source);
       let kind = getResourceKind(source);
-      const user = users.get(source.uid);
+      const user = users.get(source.uid) ?? (kind === 'render' ? this._scratchUser(source) : undefined);
       if (kind === 'canvas' && user?.startsWith('Text')) kind = 'text';
 
       data.push({
@@ -286,6 +291,7 @@ export class Textures extends PixiHandler {
       if (!current.has(source.uid)) this._untrack(source, tracking);
     });
     for (const texture of data) this._unloaded.delete(texture.uid);
+    for (const uid of this._scratchUsers.keys()) if (!current.has(uid)) this._scratchUsers.delete(uid);
     for (const [uid, previous] of this._previousLoaded) {
       if (!current.has(uid)) this._unloaded.set(uid, { ...previous, isLoaded: false, gpuSize: 0 });
     }
@@ -351,6 +357,52 @@ export class Textures extends PixiHandler {
     }
 
     return users;
+  }
+
+  /**
+   * Filters and alpha masks borrow scratch render textures from Pixi's TexturePool and give them back
+   * in the same frame, so nothing in the scene points at them. Noting who had each one when its filter
+   * ran is the only way to say what it is. The textures keep what was drawn into them last.
+   */
+  private _watchScratchTextures() {
+    const filterSystem = (this._devtool.renderer as any)?.filter;
+    if (!filterSystem || filterSystem.__devtoolScratch || typeof filterSystem.pop !== 'function') return;
+    filterSystem.__devtoolScratch = true;
+
+    const users = this._scratchUsers;
+    // names by container, so a filter that runs every frame doesn't build a string every frame
+    const names = new WeakMap<Container, { filters: unknown; name: string }>();
+    const pop = filterSystem.pop;
+    filterSystem.pop = function (this: any, ...args: unknown[]) {
+      try {
+        const filterData = this._filterStack?.[this._filterStackIndex - 1];
+        const source = filterData && !filterData.skip ? filterData.inputTexture?.source : null;
+        const container = filterData?.container as Container | undefined;
+        if (source && container && Array.isArray(filterData.filters)) {
+          let known = names.get(container);
+          if (!known || known.filters !== filterData.filters) {
+            known = { filters: filterData.filters, name: describeScratchUse(container, filterData.filters) };
+            names.set(container, known);
+          }
+          users.set(source.uid, known.name);
+        }
+      } catch {
+        // other Pixi internals: the texture keeps a generic name
+      }
+
+      return pop.apply(this, args);
+    };
+  }
+
+  /** A render texture no sprite shows: a filter or mask scratch texture, named after its last user if seen. */
+  private _scratchUser(source: TextureSource) {
+    const seen = this._scratchUsers.get(source.uid);
+    if (seen) return seen;
+    // the pool hands out power-of-two sizes; seen before the panel was watching
+    if (!source.label && isPowerOfTwo(source.pixelWidth) && isPowerOfTwo(source.pixelHeight))
+      return 'Scratch texture (pooled)';
+
+    return undefined;
   }
 
   private _fileSize(label: string | undefined): number | null {
@@ -478,6 +530,56 @@ export class Textures extends PixiHandler {
     source.off('destroy', tracking.forget);
     this._tracked.delete(source);
   }
+}
+
+function isPowerOfTwo(value: number) {
+  return value > 0 && (value & (value - 1)) === 0;
+}
+
+/** Pixi's own default labels say nothing about which object it is. */
+const DEFAULT_LABELS = new Set([
+  'Sprite',
+  'Container',
+  'Graphics',
+  'Text',
+  'BitmapText',
+  'HTMLText',
+  'Mesh',
+  'TilingSprite',
+  'NineSliceSprite',
+]);
+
+/** e.g. `Mask scratch · Sprite in "big win › amount"` or `BlurFilter scratch · Sprite "board"`. */
+function describeScratchUse(container: Container, filters: unknown[]) {
+  // MaskFilter by shape, since minified builds rename classes
+  const isMask =
+    filters.length > 0 &&
+    filters.every((filter: any) => 'sprite' in filter && filter.resources?.uMaskTexture !== undefined);
+  const what = isMask ? 'Mask' : filters.map(filterName).join(' + ');
+
+  return `${what} scratch · ${describeNode(container)}`;
+}
+
+function filterName(filter: any) {
+  const name: string | undefined = filter?.constructor?.name;
+
+  return name && name.length > 2 ? name : 'Filter';
+}
+
+function describeNode(node: Container) {
+  const type = getPixiType(node);
+  const label = (container: Container) =>
+    container.label && !DEFAULT_LABELS.has(container.label) ? truncate(container.label, 24) : null;
+  const own = label(node);
+  if (own) return `${type} "${own}"`;
+
+  const path: string[] = [];
+  for (let parent = node.parent, depth = 0; parent && depth < 8 && path.length < 2; parent = parent.parent, depth++) {
+    const name = label(parent);
+    if (name) path.unshift(name);
+  }
+
+  return path.length ? `${type} in "${path.join(' › ')}"` : type;
 }
 
 function truncate(text: string, length = 40) {

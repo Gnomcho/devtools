@@ -44,10 +44,21 @@ export function fitSize(width: number, height: number, maxSize: number) {
   };
 }
 
+/**
+ * Premultiplied GPU pixels to the straight alpha an image wants. A pixel with colour but no alpha is
+ * additive light: drawn with alpha 0 so it adds to whatever is under it, which is how additive sprites
+ * batch with normal ones. As is, it would show as nothing at all, so it is shown as light instead, as
+ * opaque as it is bright.
+ */
 function unpremultiply(data: Uint8ClampedArray) {
   for (let i = 0; i < data.length; i += 4) {
-    const a = data[i + 3];
-    if (a === 0 || a === 255) continue;
+    let a = data[i + 3];
+    if (a === 255) continue;
+    if (a === 0) {
+      a = Math.max(data[i], data[i + 1], data[i + 2]);
+      if (a === 0) continue;
+      data[i + 3] = a;
+    }
     const f = 255 / a;
     data[i] = data[i] * f;
     data[i + 1] = data[i + 1] * f;
