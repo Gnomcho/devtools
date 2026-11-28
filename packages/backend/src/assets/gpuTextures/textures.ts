@@ -88,6 +88,7 @@ export class Textures extends PixiHandler {
   private _encoder = new PreviewEncoder();
   /** What each scratch texture was last borrowed for by a filter or mask, by source uid. */
   private readonly _scratchUsers: Map<number, string> = new Map();
+  private _scratchHook: { filterSystem: any; pop: (...args: unknown[]) => unknown } | null = null;
   private _lastJson = '';
   // random start, so a reloaded page never repeats a revision an open panel already holds
   private _revision = Math.floor(Math.random() * 1e9);
@@ -108,6 +109,13 @@ export class Textures extends PixiHandler {
     this._scratchUsers.clear();
     this._lastJson = '';
     this._revision++;
+    // unhook the filter system that was hooked, which may belong to a renderer the page replaced
+    const hook = this._scratchHook;
+    this._scratchHook = null;
+    if (hook) {
+      hook.filterSystem.pop = hook.pop;
+      delete hook.filterSystem.__devtoolScratch;
+    }
   }
 
   public override update() {}
@@ -373,6 +381,7 @@ export class Textures extends PixiHandler {
     // names by container, so a filter that runs every frame doesn't build a string every frame
     const names = new WeakMap<Container, { filters: unknown; name: string }>();
     const pop = filterSystem.pop;
+    this._scratchHook = { filterSystem, pop };
     filterSystem.pop = function (this: any, ...args: unknown[]) {
       try {
         const filterData = this._filterStack?.[this._filterStackIndex - 1];

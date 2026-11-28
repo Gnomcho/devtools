@@ -70,27 +70,31 @@ export class Rendering extends PixiHandler {
   private _rebuilt = false;
 
   private stats = new Stats();
+  /**
+   * The renderer init() hooked. reset() restores that one: by then the page may have a new renderer,
+   * and the game's own buildStart is bound to its renderer, so moving it across crashes the new one.
+   */
+  private _hooked: Renderer | null = null;
 
   public override reset() {
-    if (this._devtool.majorVersion !== '8') {
-      return;
-    }
-
     // restore all overriden functions
-    const renderer = this._devtool.renderer;
+    const renderer = this._hooked;
+    this._hooked = null;
+    if (!renderer) return;
 
-    if (!this._batcherBuildStartFn) return;
-
-    renderer.renderPipes.batch.buildStart = this._batcherBuildStartFn;
+    // a destroyed renderer has dropped its pipes, and has nothing left to restore
+    const batch = renderer.renderPipes?.batch;
+    if (batch) batch.buildStart = this._batcherBuildStartFn;
 
     if (renderer.type === 0b10) {
       const gpuRenderer = renderer as WebGPURenderer;
       const encoder = gpuRenderer.encoder;
+      if (!encoder) return;
       encoder.beginRenderPass = this._originalBeginRenderPass;
       encoder.restoreRenderPass = this._originalRestoreRenderPass;
     } else {
       const glRenderer = renderer as WebGLRenderer;
-      glRenderer.geometry.draw = this._glDrawFn;
+      if (glRenderer.geometry) glRenderer.geometry.draw = this._glDrawFn;
     }
   }
 
@@ -108,6 +112,7 @@ export class Rendering extends PixiHandler {
 
     // override the draw function to keep track of draw calls
     const renderer = this._devtool.renderer;
+    this._hooked = renderer;
 
     // override the batcher buildStart function to keep track of rebuild frequency
     this._batcherBuildStartFn = renderer.renderPipes.batch.buildStart;

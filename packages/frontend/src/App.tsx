@@ -83,16 +83,10 @@ const App: React.FC<AppProps> = ({ bridge, chromeProxy }) => {
     setBridge(bridge);
     setChromeProxy(chromeProxy);
 
-    const devToolsConnection = chromeProxy.runtime.connect({ name: 'devtools-connection' });
-    devToolsConnection.postMessage({
-      name: 'init',
-      tabId: chromeProxy.devtools.inspectedWindow.tabId,
-    });
-
     bridge('window.__PIXI_DEVTOOLS_WRAPPER__.inject()');
     bridge(`window.__PIXI_DEVTOOLS_WRAPPER__?.scene.overlay.enableHighlight(true)`);
 
-    devToolsConnection.onMessage.addListener((message) => {
+    const onMessage = (message: { method: string; data: string }) => {
       switch (message.method as DevtoolMessage) {
         case 'devtool:panelShown':
           {
@@ -151,7 +145,49 @@ const App: React.FC<AppProps> = ({ bridge, chromeProxy }) => {
             setOverlayPickerEnabled(data.overlayPickerEnabled);
         }
       }
-    });
+    };
+
+    // The page's notices (reloaded, new Pixi app) reach the panel through the extension's service
+    // worker, and Chrome stops that worker after half a minute without messages, say while the page
+    // isn't drawing. Its connections die with it, so the panel connects again...
+    let disposed = false;
+    let retry: number | undefined;
+    let port: chrome.runtime.Port | undefined;
+    const connect = () => {
+      try {
+        port = chromeProxy.runtime.connect({ name: 'devtools-connection' });
+      } catch (_) {
+        // the extension was reloaded or removed: this panel is orphaned until DevTools is reopened
+        return;
+      }
+      port.postMessage({ name: 'init', tabId: chromeProxy.devtools.inspectedWindow.tabId });
+      port.onMessage.addListener(onMessage);
+      port.onDisconnect?.addListener(() => {
+        if (!disposed) retry = window.setTimeout(connect, 1000);
+      });
+    };
+    connect();
+
+    // ...and doesn't wait for the notices: it hooks the page itself once a second, which picks up a
+    // reload or a new app even while the connection is down. inject() does nothing once hooked.
+    const heartbeat = window.setInterval(async () => {
+      const attached = await bridge<boolean | undefined>('window.__PIXI_DEVTOOLS_WRAPPER__?.inject() ?? false').catch(
+        () => undefined,
+      );
+      if (typeof attached === 'boolean' && attached !== useDevtoolStore.getState().active) setActive(attached);
+    }, 1000);
+
+    // a new page: forget the old one's state
+    const onNavigated = () => reset();
+    chromeProxy.devtools.network?.onNavigated.addListener(onNavigated);
+
+    return () => {
+      disposed = true;
+      window.clearTimeout(retry);
+      window.clearInterval(heartbeat);
+      chromeProxy.devtools.network?.onNavigated.removeListener(onNavigated);
+      port?.disconnect?.();
+    };
   }, [
     bridge,
     chromeProxy,

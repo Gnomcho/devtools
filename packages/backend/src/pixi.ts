@@ -53,7 +53,10 @@ class PixiWrapper {
   private _updateThrottle = new Throttle();
 
   private _initialized = false;
-  private _originalRenderFn: Renderer['render'] | undefined;
+  /** The renderer whose render method is hooked, and the method it had before. */
+  private _injected: { renderer: Renderer; render: Renderer['render'] } | undefined;
+  /** The panel is open and wants the page hooked: set by inject(), cleared by reset(). */
+  private _wanted = false;
 
   /**
    * Searches for a property in the window and its frames.
@@ -230,16 +233,23 @@ class PixiWrapper {
   }
 
   /**
-   * Inject into the renderers render method.
+   * Inject into the renderers render method. The panel calls this when it opens and then once a
+   * second, so it is cheap to repeat. Returns whether a live renderer is hooked.
    */
   public inject() {
+    this._wanted = true;
+    // the page destroyed the hooked renderer without making a new one: let go of it
+    if (this._injected && isDestroyed(this._injected.renderer)) this._clear();
+    const renderer = this.renderer;
+    if (!renderer || isDestroyed(renderer)) return false;
+
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const that = this;
-    if (this.renderer && !this.renderer.__devtoolInjected) {
-      this.renderer.__devtoolInjected = true;
-      // store the original render method
-      this._originalRenderFn = this.renderer.render;
-      this.renderer.render = new Proxy(this.renderer.render, {
+    if (!renderer.__devtoolInjected) {
+      renderer.__devtoolInjected = true;
+      // store the original render method, and which renderer it belongs to
+      this._injected = { renderer, render: renderer.render };
+      renderer.render = new Proxy(renderer.render, {
         apply(target, thisArg, ...args) {
           const perf = that.perf;
           if (!perf.wanted) {
@@ -261,16 +271,47 @@ class PixiWrapper {
       });
       window.postMessage({ method: DevtoolMessage.active, data: {} }, '*');
     }
+    return true;
   }
 
+  /** The panel closed: unhook the page and forget it. */
   public reset() {
-    this.renderer && this._originalRenderFn && (this.renderer.render = this._originalRenderFn);
-    this.renderer && (this.renderer.__devtoolInjected = false);
-    this.rendering.reset();
-    this.scene.reset();
-    this.textures.reset();
-    this.perf.reset();
-    this._resetState();
+    this._wanted = false;
+    this._clear();
+  }
+
+  /**
+   * The page made a new app or renderer (Pixi's init hooks call this, once for the renderer and once
+   * for the app). Drops the old one and, if the panel is open, hooks the new one at once rather than
+   * waiting for the panel to answer the pulse.
+   */
+  public replaceApp() {
+    this._clear();
+    if (this._wanted) this.inject();
+  }
+
+  private _clear() {
+    // Unhook the renderer that was hooked. After a first reset `this.renderer` already finds the
+    // new one, and giving it the old renderer's methods broke it.
+    const injected = this._injected;
+    this._injected = undefined;
+    if (injected) {
+      injected.renderer.render = injected.render;
+      injected.renderer.__devtoolInjected = false;
+    }
+    // One part failing, say on a renderer the page destroyed, must not keep the old references.
+    for (const part of [this.rendering, this.scene, this.textures, this.perf]) {
+      try {
+        part.reset();
+      } catch (error) {
+        console.warn('[PixiJS Devtools] reset:', error);
+      }
+    }
+    try {
+      this._resetState();
+    } catch (_) {
+      // the version is looked up again below
+    }
     this._devtools = undefined;
     this._app = undefined;
     this._stage = undefined;
@@ -376,6 +417,11 @@ extensions.add(
   tilingSpritePropertyExtension,
   animatedSpritePropertyExtension,
 );
+
+/** Pixi v8 drops a renderer's pipes when it is destroyed; v7 renderers never look destroyed here. */
+function isDestroyed(renderer: Renderer) {
+  return 'renderPipes' in renderer && renderer.renderPipes === null;
+}
 
 // Export an instance of PixiWrapper
 export const PixiDevtools = new PixiWrapper();

@@ -34,7 +34,12 @@ function init(arg: Application | Renderer, version?: string) {
     stage,
     version,
   };
-  window.__PIXI_DEVTOOLS_WRAPPER__?.reset();
+  // this runs inside Pixi's own init: a devtools error must never stop the page's app from starting
+  try {
+    window.__PIXI_DEVTOOLS_WRAPPER__?.replaceApp();
+  } catch (error) {
+    console.warn('[PixiJS Devtools]', error);
+  }
 }
 
 // try injecting iframes using requestAnimationFrame until poller is stopped
